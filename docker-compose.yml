@@ -1,0 +1,10 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file: .env
+    volumes:
+      - ./storage:/app/storage   # local index (only used when PINECONE_API_KEY is unset)
+      - ./data:/app/data
+    restart: unless-stopped

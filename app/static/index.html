@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research Assistant</title>
+<style>
+  :root { --bg:#f7f7f5; --panel:#fff; --text:#1d1d1b; --muted:#6b6b66; --line:#e3e2dc; --accent:#c96442; --ok:#2f7d4f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1a1a18; --panel:#242421; --text:#ecebe6; --muted:#a09f98; --line:#3a3935; --accent:#e08a66; --ok:#6cc08f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.55 system-ui, -apple-system, Segoe UI, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 13px; }
+  form { display:flex; gap:8px; }
+  input { flex:1; padding:12px 14px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--text); font-size:15px; }
+  button { padding:12px 18px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .grid { display:grid; grid-template-columns: 1fr 320px; gap:16px; margin-top:20px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; min-width:0; }
+  .panel h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 10px; }
+  #answer { word-wrap: break-word; min-height: 120px; }
+  #answer h3, #answer h4 { margin: 16px 0 6px; }
+  #answer p { margin: 0 0 10px; }
+  #answer ul { margin: 0 0 10px; padding-left: 20px; }
+  #answer code { background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+  #answer a.cite { color: var(--accent); text-decoration: none; font-size: 12px; font-weight: 600; }
+  #log { font-size:13px; max-height:520px; overflow:auto; }
+  .ev { padding:6px 0; border-bottom:1px dashed var(--line); }
+  .ev b { color: var(--accent); }
+  .ev small { color: var(--muted); }
+  #sources a { color: var(--accent); word-break: break-all; }
+  #sources li { margin-bottom: 6px; font-size: 13px; }
+  .stats { display:flex; gap:16px; flex-wrap:wrap; font-size:13px; color:var(--muted); margin-top:12px; }
+  .stats span b { color: var(--text); }
+  .badge { display:inline-block; padding:1px 8px; border-radius:99px; background:var(--ok); color:#fff; font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Autonomous Multi-Agent Research Assistant</h1>
+  <p class="sub" id="health">Checking services…</p>
+  <form id="f">
+    <input id="q" placeholder="Ask a research question, e.g. How do retrieval-augmented LLMs reduce hallucination?" autocomplete="off" required minlength="3">
+    <button id="go">Research</button>
+  </form>
+  <div class="stats" id="stats"></div>
+  <div class="grid">
+    <section class="panel">
+      <h2>Answer</h2>
+      <div id="answer"></div>
+      <h2 style="margin-top:20px">Sources</h2>
+      <ol id="sources"></ol>
+    </section>
+    <aside class="panel">
+      <h2>Agent activity</h2>
+      <div id="log"></div>
+    </aside>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let es = null;
+let answerText = "";
+
+// Minimal Markdown (headings, bullets, bold, code, citations). Text is escaped first.
+function renderMarkdown(md) {
+  const inline = (s) => esc(s)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[(\d+\.\d+)\]/g, '<a class="cite" href="#src-$1">[$1]</a>');
+  const out = [];
+  let list = false;
+  for (const line of md.split("\n")) {
+    const h = line.match(/^(#{1,4})\s+(.*)/);
+    const li = line.match(/^\s*[-*]\s+(.*)/);
+    if (!li && list) { out.push("</ul>"); list = false; }
+    if (h) out.push(`<h${Math.min(h[1].length + 2, 4)}>${inline(h[2])}</h${Math.min(h[1].length + 2, 4)}>`);
+    else if (li) { if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${inline(li[1])}</li>`); }
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+
+fetch("/api/health").then(r => r.json()).then(h => {
+  const kb = h.knowledge_base;
+  $("health").textContent =
+    `LLM: ${typeof h.llm === "string" ? h.llm : h.llm.synthesizer} · Web search: ${h.web_search ? "Tavily" : "off"} · ` +
+    `Knowledge base: ${kb.available ? `${kb.backend}, ${kb.documents} docs` : "not indexed"} · Cache: ${h.semantic_cache || "off"}`;
+}).catch(() => $("health").textContent = "Health check failed");
+
+function log(html) { const d = document.createElement("div"); d.className = "ev"; d.innerHTML = html; $("log").prepend(d); }
+
+$("f").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (es) es.close();
+  const q = $("q").value.trim();
+  answerText = ""; $("answer").innerHTML = ""; $("sources").innerHTML = ""; $("log").innerHTML = ""; $("stats").innerHTML = "";
+  $("go").disabled = true;
+  es = new EventSource(`/api/research/stream?q=${encodeURIComponent(q)}`);
+  // Native connection errors also arrive as "error" events, but without data.
+  const on = (name, fn) => es.addEventListener(name, (ev) => { if (ev.data) fn(JSON.parse(ev.data)); });
+  on("status", d => log(`<b>${esc(d.stage)}</b> <small>${d.elapsed_ms} ms</small>`));
+  on("cache_hit", d => log(`<span class="badge">cache hit</span> similarity ${d.similarity}<br><small>${esc(d.cached_query)}</small>`));
+  on("plan", d => log(`<b>plan</b> ${esc(d.reasoning)}<ol>${d.sub_questions.map(s => `<li>${esc(s.question)} <small>(${s.source})</small></li>`).join("")}</ol>`));
+  on("agent_start", d => log(`<b>agent ${d.index}</b> started`));
+  on("tool_call", d => log(`<b>agent ${d.index}</b> → ${esc(d.tool)}(<small>${esc(d.query)}</small>)`));
+  on("agent_done", d => log(`<b>agent ${d.index}</b> done · ${d.source_count} sources <small>${d.elapsed_ms} ms</small>`));
+  on("token", d => { answerText += d.text; $("answer").innerHTML = renderMarkdown(answerText); });
+  on("sources", d => {
+    $("sources").innerHTML = d.sources.map(s =>
+      `<li id="src-${esc(s.id)}"><b>[${esc(s.id)}]</b> ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title || s.url)}</a>` : esc(s.title)} <small>(${esc(s.type)})</small></li>`).join("");
+  });
+  on("done", d => {
+    $("stats").innerHTML = `<span>Total <b>${(d.latency_ms/1000).toFixed(2)} s</b></span>` +
+      `<span>First token <b>${d.ttft_ms ? (d.ttft_ms/1000).toFixed(2) + " s" : "–"}</b></span>` +
+      `<span>Sub-questions <b>${d.sub_questions}</b></span><span>Sources <b>${d.sources}</b></span>` +
+      (d.cache_hit ? `<span class="badge">served from semantic cache</span>` : "");
+    es.close(); $("go").disabled = false;
+  });
+  on("error", d => { log(`<b>error</b> ${esc(d.error)}`); es.close(); $("go").disabled = false; });
+  es.onerror = () => { if (es.readyState === EventSource.CLOSED) $("go").disabled = false; };
+  history.replaceState(null, "", `?q=${encodeURIComponent(q)}`);
+});
+
+// Shareable links: /?q=... runs that query on load.
+const initial = new URLSearchParams(location.search).get("q");
+if (initial) { $("q").value = initial; $("f").requestSubmit(); }
+</script>
+</body>
+</html>
